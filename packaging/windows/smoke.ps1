@@ -41,7 +41,7 @@ Check "the tray app is still running" (-not $tray.HasExited)
 # What the menu's two connections leave behind.
 New-Item -ItemType Directory -Force (Split-Path $claude), (Split-Path $codex) | Out-Null
 Set-Content $claude '{"env":{"ANTHROPIC_BASE_URL":"http://127.0.0.1:8787/anthropic"},"model":"x"}'
-Set-Content $codex "model_provider = `"portway`"`nmodel = `"x`"`n[model_providers.portway]`nname = `"portway`""
+Set-Content $codex "model_provider = `"portway`"`nmodel = `"x`"`n[model_providers.portway]`nname = `"portway`"`nbase_url = `"http://127.0.0.1:8787/codex`""
 
 # An update keeps the file and the choice not to start at sign-in.
 Remove-ItemProperty "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run" Portway
