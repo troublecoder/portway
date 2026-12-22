@@ -36,6 +36,8 @@ foreach ($attempt in 1..60) {
     try { $health = Invoke-RestMethod "http://127.0.0.1:8787/__portway/health"; break } catch { Start-Sleep 1 }
 }
 Check "the tray app is forwarding" ($health.status -eq "ok")
+$console = Invoke-WebRequest "http://127.0.0.1:8790/" -UseBasicParsing
+Check "the console is served" ($console.StatusCode -eq 200)
 Check "the tray app is still running" (-not $tray.HasExited)
 
 # What the menu's two connections leave behind.

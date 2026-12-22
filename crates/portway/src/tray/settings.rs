@@ -1,14 +1,11 @@
-//! The forwarder's own `portway.toml`, and what the menu reads out of it.
+//! The forwarder's own `portway.toml`, and the address it gives the clients.
 
 use std::fs::{self, OpenOptions};
 use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
 
-use crate::config::Config;
-
-/// Where the receiver and its console listen on the Mac.
+/// Where the receiver listens on the Mac.
 const RECEIVER_PORT: u16 = 8788;
-const CONSOLE_PORT: u16 = 8790;
 
 /// Stands in for the address until someone types the real one.
 const PLACEHOLDER: &str = "100.x.y.z";
@@ -69,18 +66,6 @@ pub(super) fn filled_in(dir: &Path) -> Result<(), String> {
     }
 }
 
-/// The receiver's web console: the host requests go to, on the console port.
-pub fn console_url(config: &Config) -> Option<String> {
-    let upstream = config
-        .upstream
-        .iter()
-        .chain(config.upstreams.values())
-        .chain(config.models.values())
-        .next()?;
-    let uri: http::Uri = upstream.parse().ok()?;
-    Some(format!("http://{}:{CONSOLE_PORT}/", uri.host()?))
-}
-
 /// The address the clients are pointed at.
 pub fn client_url(port: u16) -> String {
     format!("http://127.0.0.1:{port}")
@@ -90,9 +75,10 @@ pub fn client_url(port: u16) -> String {
 mod tests {
     use super::super::scratch::Scratch;
     use super::*;
+    use crate::config::Config;
 
     #[test]
-    fn a_created_file_loads_and_names_the_console() {
+    fn a_created_file_loads() {
         let dir = Scratch::new("settings");
         assert_eq!(create(&dir, Some("100.64.0.1")), Ok(true));
         assert_eq!(filled_in(&dir), Ok(()));
@@ -103,10 +89,6 @@ mod tests {
             "http://100.64.0.1:8788/anthropic"
         );
         assert_eq!(config.upstreams["codex"], "http://100.64.0.1:8788/codex");
-        assert_eq!(
-            console_url(&config).as_deref(),
-            Some("http://100.64.0.1:8790/")
-        );
         assert_eq!(client_url(config.port), "http://127.0.0.1:8787");
     }
 

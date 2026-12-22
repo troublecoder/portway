@@ -30,13 +30,13 @@ mod app {
     use windows_registry::CURRENT_USER;
     use windows_sys::Win32::Foundation::{ERROR_ALREADY_EXISTS, GetLastError};
     use windows_sys::Win32::System::Console::{STD_ERROR_HANDLE, SetStdHandle};
-    use windows_sys::Win32::System::Threading::CreateMutexW;
+    use windows_sys::Win32::System::Threading::{CreateMutexW, GetCurrentThreadId};
     use windows_sys::Win32::UI::HiDpi::{
         DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext,
     };
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         DispatchMessageW, GetMessageW, MB_ICONINFORMATION, MB_ICONWARNING, MB_SETFOREGROUND, MSG,
-        MessageBoxW, TranslateMessage,
+        MessageBoxW, PostThreadMessageW, TranslateMessage, WM_QUIT,
     };
 
     const RUN_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
@@ -181,7 +181,7 @@ mod app {
         });
         let autostart = check("autostart", "윈도우 시작 시 자동 실행");
         menu.append_items(&[
-            &item("console", "서버 대시보드 열기"),
+            &item("console", "대시보드 열기"),
             &PredefinedMenuItem::separator(),
             &item("config", "설정 파일 열기"),
             &item("reload", "설정 다시 읽기"),
@@ -242,13 +242,23 @@ mod app {
                 app.sync();
             }
         }
+        // The console's stop button ends the loop instead.
+        app.quit();
         Ok(())
     }
 
     impl App {
         fn start(&mut self) {
             match Forwarder::start(&self.dir) {
-                Ok(forwarder) => self.forwarder = Some(Arc::new(forwarder)),
+                Ok(forwarder) => {
+                    // SAFETY: plain calls; `start` runs on the thread that
+                    // reads the messages.
+                    let ui = unsafe { GetCurrentThreadId() };
+                    forwarder.on_stop(move || {
+                        unsafe { PostThreadMessageW(ui, WM_QUIT, 0, 0) };
+                    });
+                    self.forwarder = Some(Arc::new(forwarder));
+                }
                 Err(err) => failed(
                     "프록시를 시작하지 못했습니다. 설정을 고친 뒤 \"설정 다시 읽기\"를 눌러 주세요.",
                     &err,
@@ -325,10 +335,11 @@ mod app {
         }
 
         fn open_console(&self) -> Result<(), String> {
-            let config = forwarder::config(&self.dir)?;
-            let url =
-                settings::console_url(&config).ok_or("설정 파일에 receiver 주소가 없습니다.")?;
-            open::that_detached(&url).map_err(|err| format!("{url}: {err}"))
+            let forwarder = self.forwarder.as_ref().ok_or(
+                "프록시가 실행 중이 아닙니다. 설정을 고친 뒤 \"설정 다시 읽기\"를 눌러 주세요.",
+            )?;
+            // The address carries a sign-in code, so no error repeats it.
+            open::that_detached(forwarder.console_url()?).map_err(|err| err.to_string())
         }
 
         fn toggle(&self, client: Client) -> Result<(), String> {

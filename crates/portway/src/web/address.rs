@@ -6,6 +6,7 @@
 //! the machine has, so the links printed for it list them, loopback first.
 
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
+#[cfg(unix)]
 use std::os::fd::AsRawFd;
 
 /// At most this many interface addresses are listed for a wildcard bind.
@@ -189,8 +190,15 @@ fn reachable(bound: IpAddr, dual: bool, interfaces: &[IpAddr]) -> Vec<IpAddr> {
     listed
 }
 
+/// Windows sockets refuse IPv4 on an IPv6 listener unless told otherwise.
+#[cfg(windows)]
+fn v6_only(_listener: &tokio::net::TcpListener) -> bool {
+    true
+}
+
 /// Whether an IPv6 listener refuses IPv4: the system default decides when
 /// the socket does not say.
+#[cfg(unix)]
 fn v6_only(listener: &tokio::net::TcpListener) -> bool {
     let mut value: libc::c_int = 0;
     let mut size = std::mem::size_of::<libc::c_int>() as libc::socklen_t;
@@ -206,7 +214,15 @@ fn v6_only(listener: &tokio::net::TcpListener) -> bool {
     status != 0 || value != 0
 }
 
+/// Not listed on Windows, where the tray app's console stays on loopback: a
+/// wildcard bind there prints the loopback link alone.
+#[cfg(windows)]
+fn interfaces() -> Vec<IpAddr> {
+    Vec::new()
+}
+
 /// The addresses of the interfaces that are up and running.
+#[cfg(unix)]
 fn interfaces() -> Vec<IpAddr> {
     let mut head: *mut libc::ifaddrs = std::ptr::null_mut();
     if unsafe { libc::getifaddrs(&mut head) } != 0 {

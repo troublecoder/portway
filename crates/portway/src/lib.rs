@@ -11,8 +11,8 @@ pub use portway_core::{
 /// `CARGO_PKG_VERSION`, which never moves between commits.
 pub const VERSION: &str = env!("PORTWAY_VERSION");
 
-#[cfg(all(windows, any(feature = "tui", feature = "web")))]
-compile_error!("the tui and web features are not supported on Windows");
+#[cfg(all(windows, feature = "tui"))]
+compile_error!("the tui feature is not supported on Windows");
 
 pub mod aliases;
 #[cfg(any(feature = "tui", feature = "web"))]

@@ -573,8 +573,11 @@ fn web_watching(
         .build()?;
     runtime.block_on(async {
         let aliases = portway::aliases::Shared::new(config.model_aliases.clone());
+        #[cfg(unix)]
         let live = live::Client::start(dir.to_path_buf(), config.host.clone(), config.port);
+        #[cfg(unix)]
         let mut snapshots = live.snapshots();
+        #[cfg(unix)]
         let alias_updates = tokio::spawn({
             let aliases = aliases.clone();
             async move {
@@ -628,6 +631,7 @@ fn web_watching(
             () = hung_up() => {}
         }
         console.shutdown().await;
+        #[cfg(unix)]
         alias_updates.abort();
         Ok::<(), String>(())
     })?;

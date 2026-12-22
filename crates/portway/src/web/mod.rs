@@ -13,6 +13,10 @@ pub mod assets;
 mod auth;
 mod body;
 mod credentials;
+#[cfg(unix)]
+mod file;
+#[cfg(windows)]
+#[path = "file_windows.rs"]
 mod file;
 mod http;
 pub mod launch;
@@ -121,6 +125,7 @@ pub struct Console {
     /// The address with the one-time launch code instead of the token: what
     /// a browser this run opens is handed (see `launch`).
     pub launch_url: String,
+    app: Arc<http::App>,
     closing: watch::Sender<bool>,
     server: tokio::task::JoinHandle<()>,
     board: aggregate::Handle,
@@ -209,17 +214,28 @@ impl Console {
             closing: closed.clone(),
             base,
         });
-        let server = tokio::spawn(http::serve(listener, app, closed));
+        let server = tokio::spawn(http::serve(listener, Arc::clone(&app), closed));
         Ok(Console {
             urls,
             public_urls,
             token,
             launch_url,
+            app,
             closing,
             server,
             board,
             _file: file,
         })
+    }
+
+    /// A `launch_url` for another browser, good for one sign-in like the first.
+    pub fn renew_launch_url(&self) -> Result<String, String> {
+        let code = self
+            .app
+            .auth
+            .renew_launch_code()
+            .map_err(|err| format!("console authentication: {err}"))?;
+        Ok(format!("{}#token={code}", self.public_urls[0]))
     }
 
     /// Tell the pages, close every stream and connection, stop the board and

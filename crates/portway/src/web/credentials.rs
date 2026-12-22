@@ -2,7 +2,9 @@
 use std::collections::BTreeMap;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Write};
+#[cfg(unix)]
 use std::os::fd::AsRawFd;
+#[cfg(unix)]
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::Path;
 
@@ -43,6 +45,32 @@ struct Saved {
     consoles: BTreeMap<String, Credentials>,
 }
 
+/// Windows keeps these in the user's profile, whose inherited access list
+/// already leaves other users out.
+#[cfg(windows)]
+fn private(_file: &File) -> io::Result<()> {
+    Ok(())
+}
+
+#[cfg(windows)]
+fn guarded(options: &mut OpenOptions) -> &mut OpenOptions {
+    options
+}
+
+#[cfg(windows)]
+fn lock_exclusive(file: &File) -> io::Result<()> {
+    file.lock()
+}
+
+/// What is created is 0600; what is opened is no link and never blocks.
+#[cfg(unix)]
+fn guarded(options: &mut OpenOptions) -> &mut OpenOptions {
+    options
+        .mode(0o600)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+}
+
+#[cfg(unix)]
 fn private(file: &File) -> io::Result<()> {
     let meta = file.metadata()?;
     if !meta.is_file()
@@ -57,6 +85,7 @@ fn private(file: &File) -> io::Result<()> {
     Ok(())
 }
 
+#[cfg(unix)]
 fn lock_exclusive(file: &File) -> io::Result<()> {
     loop {
         if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX) } == 0 {
@@ -77,22 +106,18 @@ fn invalid() -> io::Error {
 /// Only absence creates credentials. A broken or unsafe file never rotates them.
 pub(super) fn load(dir: &Path, port: u16, base: &str) -> io::Result<Credentials> {
     crate::store::ensure_dir(dir).map_err(io::Error::other)?;
-    let lock = OpenOptions::new()
-        .read(true)
-        .write(true)
-        .create(true)
-        .truncate(false)
-        .mode(0o600)
-        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-        .open(dir.join("web-auth.lock"))?;
+    let lock = guarded(
+        OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false),
+    )
+    .open(dir.join("web-auth.lock"))?;
     private(&lock)?;
     lock_exclusive(&lock)?;
     let path = dir.join(FILE);
-    let mut saved = match OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-        .open(&path)
-    {
+    let mut saved = match guarded(OpenOptions::new().read(true)).open(&path) {
         Ok(file) => {
             private(&file)?;
             let mut raw = Vec::new();
@@ -124,16 +149,14 @@ pub(super) fn load(dir: &Path, port: u16, base: &str) -> io::Result<Credentials>
         return Err(io::Error::other("console auth file is full"));
     }
     let temp = dir.join(format!(".web-auth-{}", random_hex(16)?));
-    let mut file = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .open(&temp)?;
-    let result = (|| {
+    let mut file = guarded(OpenOptions::new().write(true).create_new(true)).open(&temp)?;
+    let result: io::Result<()> = (|| {
         file.write_all(&bytes)?;
         file.sync_all()?;
         fs::rename(&temp, &path)?;
-        File::open(dir)?.sync_all()
+        #[cfg(unix)]
+        File::open(dir)?.sync_all()?;
+        Ok(())
     })();
     if result.is_err() {
         let _ = fs::remove_file(temp);
@@ -142,7 +165,7 @@ pub(super) fn load(dir: &Path, port: u16, base: &str) -> io::Result<Credentials>
     Ok(credentials)
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
     use crate::web::auth::{Auth, Session};

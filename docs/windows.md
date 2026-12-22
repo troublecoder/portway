@@ -27,15 +27,12 @@ codex = "https://chatgpt.com/backend-api/codex"
 address, it answers only devices your tailnet lets in. Do not use `0.0.0.0`,
 which also exposes it to the local network.
 
-Start it with the web console on the same address:
+Start it with `portway receive`. To use the Mac's MagicDNS name instead of its
+address on Windows, only the address you type there changes.
 
-```sh
-portway receive --web --no-open --web-host 100.x.y.z
-```
-
-To use the Mac's MagicDNS name instead of its address on Windows, add
-`--web-allow-host your-mac.your-tailnet.ts.net`. Without it the receiver
-answers to the name but the console refuses it.
+`--web --no-open --web-host 100.x.y.z` adds the receiver's own console, which
+shows the leg from the Mac to the providers. It answers to the MagicDNS name
+with `--web-allow-host your-mac.your-tailnet.ts.net`.
 
 To start it at login, save this as
 `~/Library/LaunchAgents/dev.portway.receiver.plist`, replacing the address and
@@ -52,8 +49,6 @@ To start it at login, save this as
     <string>/usr/bin/caffeinate</string><string>-s</string>
     <string>/opt/homebrew/bin/portway</string><string>receive</string>
     <string>--config</string><string>/Users/you/.config/portway/portway.toml</string>
-    <string>--web</string><string>--no-open</string>
-    <string>--web-host</string><string>100.x.y.z</string>
   </array>
   <key>RunAtLoad</key><true/>
   <key>KeepAlive</key><true/>
@@ -68,8 +63,8 @@ launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/dev.portway.receiver.pli
 
 `KeepAlive` starts the receiver again when Tailscale was not up in time for
 its address. `caffeinate -s` keeps the Mac awake while it is on AC power;
-closing the lid can still put it to sleep. The log holds the console's sign-in
-link, so keep the data directory private.
+closing the lid can still put it to sleep. With `--web`, the log holds the
+console's sign-in link, so keep the data directory private.
 
 ## Install on Windows
 
@@ -81,14 +76,11 @@ It writes `%USERPROFILE%\.config\portway\portway.toml`, which an update or a
 later install leaves alone. For an unattended install, pass
 `/VERYSILENT /receiver=100.x.y.z`; start Portway yourself afterwards.
 
-Open the console's `#token=…` link from the Mac's log once in your Windows
-browser. After that, the menu's address is enough.
-
 ## The menu
 
 | Item | What it does |
 | --- | --- |
-| 서버 대시보드 열기 | Opens the receiver's console: the host of the first upstream, on port 8790 |
+| 대시보드 열기 | Opens this machine's console, already signed in |
 | 설정 파일 열기 | Opens `portway.toml` in the program Windows associates with it |
 | 설정 다시 읽기 | Applies the file; on an error the running configuration stays. A new `host` or `port` needs a restart, and a new `port` needs the clients connected again |
 | Claude Code 연결 | Sets or removes `env.ANTHROPIC_BASE_URL` in `~/.claude/settings.json` |
@@ -108,10 +100,27 @@ the providers directly.
 While Codex is connected, Orca refuses to add another Codex account, because
 `config.toml` names a custom provider. Disconnect Codex first.
 
+## The console
+
+The console is the [web console](operations.md) of the forwarder on Windows,
+at `http://127.0.0.1:8790/`, so its figures are the leg between Windows and
+the Mac:
+
+| Figure | Meaning |
+| --- | --- |
+| Upload saved, `raw` and `wire` | Request bodies before and after compression, Windows to the Mac |
+| Download, `wire` | Responses as they arrived from the Mac |
+
+They count bodies, not headers or Tailscale's own overhead.
+
+After Portway restarts, a console tab left open is signed out: open it from
+the menu again. If another program has port 8790, forwarding still works and
+the menu says why there is no console.
+
 ## What is not supported
 
 `--daemon`, `--stop`, `--reload`, `--status`, `portway setup`, `portway
-doctor`, the terminal dashboard and the local web console. The installed
+doctor` and the terminal dashboard. The installed
 `portway.exe` runs the forwarder in a terminal and prints `--report`. Upload
 times end when Windows accepts the last byte, not when the receiver
 acknowledges it.
