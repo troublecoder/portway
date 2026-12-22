@@ -38,6 +38,8 @@ pub mod setup;
 pub mod spend;
 pub mod store;
 pub mod telemetry;
+#[cfg(feature = "tray")]
+pub mod tray;
 #[cfg(feature = "tui")]
 pub mod tui;
 #[cfg(any(feature = "tui", feature = "web"))]

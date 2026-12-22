@@ -19,6 +19,8 @@ shows measured savings; the pages below cover setting it up and running it.
 - [Getting started](getting-started.md): install Portway, write a first TOML
   file, send a request, route several models, and
   [add a compression receiver](getting-started.md#add-a-compression-receiver).
+- [Windows](windows.md): install the tray app next to your agents and run the
+  receiver on a Mac, over Tailscale.
 - [Configuration](configuration.md): how files are loaded, how a request
   picks its upstream, and every setting, including
   [compression](configuration.md#compression) and
