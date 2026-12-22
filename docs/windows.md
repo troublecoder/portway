@@ -5,8 +5,8 @@ runs on another machine; this page uses a Mac on the same
 [Tailscale](https://tailscale.com) network.
 
 ```text
-Claude Code, Codex ──▶ portway-tray ── compressed, Tailscale ──▶ portway receive ──▶ providers
-   (Windows)          127.0.0.1:8787                              100.x.y.z:8788
+Claude Code, Codex, agy ──▶ portway-tray ── compressed, Tailscale ──▶ portway receive ──▶ providers
+   (Windows)               127.0.0.1:8787                              100.x.y.z:8788
 ```
 
 ## Prepare the Mac
@@ -21,6 +21,7 @@ port = 8788
 [upstreams]
 anthropic = "https://api.anthropic.com"
 codex = "https://chatgpt.com/backend-api/codex"
+agy = "https://daily-cloudcode-pa.googleapis.com"
 ```
 
 **The receiver does not authenticate callers.** Bound to the Tailscale
@@ -85,16 +86,22 @@ later install leaves alone. For an unattended install, pass
 | 설정 다시 읽기 | Applies the file; on an error the running configuration stays. A new `host` or `port` needs a restart, and a new `port` needs the clients connected again |
 | Claude Code 연결 | Sets or removes `env.ANTHROPIC_BASE_URL` in `~/.claude/settings.json` |
 | Codex 연결 | Sets or removes the `portway` provider in `~/.codex/config.toml` |
+| Antigravity CLI 연결 | Sets or removes `CLOUD_CODE_URL` in your user environment variables |
 | 윈도우 시작 시 자동 실행 | Starts Portway when you sign in |
 | 종료 | Stops the forwarder. Connected clients fail until it runs again |
 
-Connecting changes the settings every session reads, so a plain `claude` or
-`codex`, and the apps that start them, go through Portway from their next
-session. `CLAUDE_CONFIG_DIR` and `CODEX_HOME` are respected. The file as it was
+Connecting Claude Code or Codex changes the settings every session reads, so a
+plain `claude` or `codex`, and the apps that start them, go through Portway
+from their next session. `CLAUDE_CONFIG_DIR` and `CODEX_HOME` are respected. The file as it was
 before the last change is kept beside it as `.portway-backup`. A client that already uses another
 address or provider is left alone.
 
-When the Mac is off, disconnect both clients and start new sessions to reach
+[Antigravity CLI](antigravity.md) keeps its Google sign-in. Programs read
+environment variables when they start, so quit and reopen the terminal, or the
+app that starts `agy`, after connecting or disconnecting it. A `portway.toml`
+from before this item needs the `agy` line the menu shows.
+
+When the Mac is off, disconnect the clients and start new sessions to reach
 the providers directly.
 
 While Codex is connected, Orca refuses to add another Codex account, because
@@ -131,7 +138,7 @@ The log is `%USERPROFILE%\.config\portway\portway.log`. To check the path to
 the Mac, open `http://100.x.y.z:8788/__portway/health` in a browser. See
 [check compression](operations.md#check-compression) for the sender's counters.
 
-Uninstalling disconnects both clients and turns off starting at sign-in. The
+Uninstalling disconnects the clients and turns off starting at sign-in. The
 configuration, log and history stay.
 
 ## Build it

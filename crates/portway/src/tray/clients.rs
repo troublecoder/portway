@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 use serde_json::{Map, Value};
 use toml_edit::{DocumentMut, Item};
 
+use super::settings;
 use crate::setup;
 
 const PROVIDER: &str = "portway";
@@ -44,10 +45,7 @@ impl Client {
 
     /// An address connecting wrote, on whichever port the forwarder had then.
     fn wrote(self, url: &str) -> bool {
-        url.strip_prefix("http://127.0.0.1:")
-            .and_then(|rest| rest.strip_suffix(self.mount()))
-            .and_then(|rest| rest.strip_suffix('/'))
-            .is_some_and(|port| port.parse::<u16>().is_ok())
+        settings::is_client_url(url, self.mount())
     }
 
     fn path(self) -> Result<PathBuf, String> {

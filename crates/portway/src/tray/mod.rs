@@ -1,6 +1,7 @@
 //! What the Windows tray app does, apart from drawing it. Nothing here is
 //! Windows-only, so all of it is tested wherever the workspace is.
 
+pub mod agy;
 pub mod clients;
 pub mod forwarder;
 pub mod settings;

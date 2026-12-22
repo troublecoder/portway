@@ -4,6 +4,8 @@ use std::fs::{self, OpenOptions};
 use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
 
+use crate::config::Config;
+
 /// Where the receiver listens on the Mac.
 const RECEIVER_PORT: u16 = 8788;
 
@@ -25,6 +27,7 @@ port = 8787
 [upstreams]
 anthropic = \"http://{receiver}:{RECEIVER_PORT}/anthropic\"
 codex = \"http://{receiver}:{RECEIVER_PORT}/codex\"
+agy = \"http://{receiver}:{RECEIVER_PORT}/agy\"
 "
     )
 }
@@ -71,11 +74,39 @@ pub fn client_url(port: u16) -> String {
     format!("http://127.0.0.1:{port}")
 }
 
+/// Whether `url` is a client's address for `mount`, on whichever port the
+/// forwarder had when it was written.
+pub(super) fn is_client_url(url: &str, mount: &str) -> bool {
+    url.strip_prefix("http://127.0.0.1:")
+        .and_then(|rest| rest.strip_suffix(mount))
+        .and_then(|rest| rest.strip_suffix('/'))
+        .is_some_and(|port| port.parse::<u16>().is_ok())
+}
+
+/// `Ok` when the file routes `mount`. An older file may lack one, so the
+/// error gives the line to add, on the receiver the others use.
+pub fn routes(config: &Config, mount: &str) -> Result<(), String> {
+    if config.upstreams.contains_key(mount) {
+        return Ok(());
+    }
+    let receiver = config.upstreams.iter().find_map(|(name, url)| {
+        url.trim_end_matches('/')
+            .strip_suffix(name.as_str())?
+            .strip_suffix('/')
+    });
+    let missing = format!("설정 파일의 [upstreams]에 {mount} 항목이 없습니다.");
+    Err(match receiver {
+        Some(receiver) => format!(
+            "{missing} 아래 줄을 추가해 저장하고 \"설정 다시 읽기\"를 누른 뒤 다시 연결해 주세요.\n\n{mount} = \"{receiver}/{mount}\""
+        ),
+        None => missing,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::scratch::Scratch;
     use super::*;
-    use crate::config::Config;
 
     #[test]
     fn a_created_file_loads() {
@@ -89,7 +120,19 @@ mod tests {
             "http://100.64.0.1:8788/anthropic"
         );
         assert_eq!(config.upstreams["codex"], "http://100.64.0.1:8788/codex");
+        assert_eq!(config.upstreams["agy"], "http://100.64.0.1:8788/agy");
         assert_eq!(client_url(config.port), "http://127.0.0.1:8787");
+    }
+
+    #[test]
+    fn a_missing_route_is_given_as_the_line_to_add() {
+        let config = |text: &str| toml::from_str::<Config>(text).unwrap();
+        let old = config("[upstreams]\nanthropic = \"http://mac:8788/anthropic\"\n");
+        assert_eq!(routes(&old, "anthropic"), Ok(()));
+        let err = routes(&old, "agy").unwrap_err();
+        assert!(err.ends_with("agy = \"http://mac:8788/agy\""), "{err}");
+        let direct = config("[upstreams]\nanthropic = \"https://api.anthropic.com\"\n");
+        assert!(!routes(&direct, "agy").unwrap_err().contains("https"));
     }
 
     #[test]

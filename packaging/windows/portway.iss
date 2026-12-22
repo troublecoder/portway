@@ -133,6 +133,6 @@ begin
     exit;
   StopTray;
   if not Tray('--cleanup') then
-    SuppressibleMsgBox('Claude Code나 Codex의 연결을 해제하지 못했습니다. ' +
-      '.claude\settings.json과 .codex\config.toml에서 127.0.0.1 주소를 직접 지워 주세요.', mbError, MB_OK, IDOK);
+    SuppressibleMsgBox('연결을 모두 해제하지 못했습니다. .claude\settings.json, .codex\config.toml, ' +
+      '사용자 환경 변수 CLOUD_CODE_URL에서 127.0.0.1 주소를 직접 지워 주세요.', mbError, MB_OK, IDOK);
 end;

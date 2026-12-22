@@ -22,7 +22,8 @@ version may contain breaking changes.
   upstream. Request logs, SQLite and the web API expose individual samples.
 - The forwarder runs on Windows x64. `portway-tray` keeps it in the
   notification area, with a menu that opens its web console, reloads the
-  configuration, and connects or disconnects Claude Code and Codex. An
+  configuration, and connects or disconnects Claude Code, Codex and
+  Antigravity CLI. An
   installer sets it up for one user. See [Windows](docs/windows.md).
 
 ## [0.9.0] - 2026-12-18

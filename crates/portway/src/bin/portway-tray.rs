@@ -21,6 +21,7 @@ mod app {
     use std::path::{Path, PathBuf};
     use std::sync::Arc;
 
+    use portway::tray::agy;
     use portway::tray::clients::Client;
     use portway::tray::forwarder::{self, Forwarder};
     use portway::tray::settings;
@@ -28,15 +29,18 @@ mod app {
     use tray_icon::menu::{CheckMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem};
     use tray_icon::{Icon, TrayIconBuilder, TrayIconEvent};
     use windows_registry::CURRENT_USER;
-    use windows_sys::Win32::Foundation::{ERROR_ALREADY_EXISTS, GetLastError};
+    use windows_sys::Win32::Foundation::{
+        ERROR_ALREADY_EXISTS, ERROR_FILE_NOT_FOUND, GetLastError,
+    };
     use windows_sys::Win32::System::Console::{STD_ERROR_HANDLE, SetStdHandle};
     use windows_sys::Win32::System::Threading::{CreateMutexW, GetCurrentThreadId};
     use windows_sys::Win32::UI::HiDpi::{
         DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext,
     };
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        DispatchMessageW, GetMessageW, MB_ICONINFORMATION, MB_ICONWARNING, MB_SETFOREGROUND, MSG,
-        MessageBoxW, PostThreadMessageW, TranslateMessage, WM_QUIT,
+        DispatchMessageW, GetMessageW, HWND_BROADCAST, MB_ICONINFORMATION, MB_ICONWARNING,
+        MB_SETFOREGROUND, MSG, MessageBoxW, PostThreadMessageW, SMTO_ABORTIFHUNG,
+        SendMessageTimeoutW, TranslateMessage, WM_QUIT, WM_SETTINGCHANGE,
     };
 
     const RUN_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
@@ -93,6 +97,51 @@ mod app {
         }
     }
 
+    /// The user's `CLOUD_CODE_URL`, not the one this process started with.
+    fn agy_url() -> Result<Option<String>, String> {
+        match CURRENT_USER
+            .open("Environment")
+            .and_then(|key| key.get_string(agy::VARIABLE))
+        {
+            Ok(value) => Ok(Some(value)),
+            Err(err) if err.code().0 as u32 & 0xffff == ERROR_FILE_NOT_FOUND => Ok(None),
+            Err(err) => Err(format!("{}: {err}", agy::VARIABLE)),
+        }
+    }
+
+    fn set_agy_url(value: Option<&str>) -> Result<(), String> {
+        CURRENT_USER
+            .create("Environment")
+            .and_then(|key| match value {
+                Some(value) => key.set_string(agy::VARIABLE, value),
+                None => key.remove_value(agy::VARIABLE),
+            })
+            .map_err(|err| format!("{}: {err}", agy::VARIABLE))?;
+        // Explorer rereads the variables on this, and hands them to what it
+        // starts from then on.
+        let name = wide("Environment");
+        // SAFETY: the string is NUL-terminated and outlives the call.
+        unsafe {
+            SendMessageTimeoutW(
+                HWND_BROADCAST,
+                WM_SETTINGCHANGE,
+                0,
+                name.as_ptr() as isize,
+                SMTO_ABORTIFHUNG,
+                1000,
+                std::ptr::null_mut(),
+            );
+        }
+        Ok(())
+    }
+
+    fn disconnect_agy() -> Result<(), String> {
+        if agy::ours(agy_url()?.as_deref()) {
+            set_agy_url(None)?;
+        }
+        Ok(())
+    }
+
     /// What the installer asks for. No window: it reads the exit code.
     fn command(name: &str, value: Option<String>, dir: &Path) -> Result<(), String> {
         match name {
@@ -100,8 +149,9 @@ mod app {
             "--autostart" => set_autostart(true),
             "--cleanup" => {
                 let undone = Client::ALL.map(Client::disconnect);
+                let agy = disconnect_agy();
                 set_autostart(false)?;
-                undone.into_iter().collect()
+                undone.into_iter().chain([agy]).collect()
             }
             _ => Err(format!("unknown argument {name}")),
         }
@@ -166,6 +216,7 @@ mod app {
         dir: PathBuf,
         forwarder: Option<Arc<Forwarder>>,
         clients: [(Client, CheckMenuItem); 2],
+        agy: CheckMenuItem,
         autostart: CheckMenuItem,
     }
 
@@ -179,6 +230,7 @@ mod app {
                 check(client.mount(), &format!("{} 연결", client.name())),
             )
         });
+        let agy = check(agy::MOUNT, &format!("{} 연결", agy::NAME));
         let autostart = check("autostart", "윈도우 시작 시 자동 실행");
         menu.append_items(&[
             &item("console", "대시보드 열기"),
@@ -188,6 +240,7 @@ mod app {
             &PredefinedMenuItem::separator(),
             &clients[0].1,
             &clients[1].1,
+            &agy,
             &PredefinedMenuItem::separator(),
             &autostart,
             &item("quit", "종료"),
@@ -205,6 +258,7 @@ mod app {
             dir,
             forwarder: None,
             clients,
+            agy,
             autostart,
         };
         if settings::create(&app.dir, None)? {
@@ -272,6 +326,9 @@ mod app {
             for (client, item) in &self.clients {
                 item.set_checked(url.as_ref().is_ok_and(|url| client.connected(url)));
             }
+            let value = agy_url().ok().flatten();
+            self.agy
+                .set_checked(url.is_ok_and(|url| agy::connected(value.as_deref(), &url)));
             self.autostart.set_checked(autostart());
         }
 
@@ -315,6 +372,17 @@ mod app {
                         });
                     }
                 },
+                agy::MOUNT => match self.toggle_agy() {
+                    Ok(()) => notify(
+                        "새로 실행하는 프로그램부터 적용됩니다. Orca와 터미널은 완전히 종료한 뒤 다시 실행해 주세요."
+                            .into(),
+                        MB_ICONINFORMATION,
+                    ),
+                    Err(err) => failed(
+                        &format!("{} 연결을 바꾸지 못했습니다.", agy::NAME),
+                        &err,
+                    ),
+                },
                 "autostart" => {
                     if let Err(err) = set_autostart(!autostart()) {
                         failed("자동 실행 설정을 바꾸지 못했습니다.", &err);
@@ -347,16 +415,18 @@ mod app {
             if client.connected(&url) {
                 return client.disconnect();
             }
-            if !forwarder::config(&self.dir)?
-                .upstreams
-                .contains_key(client.mount())
-            {
-                return Err(format!(
-                    "설정 파일의 [upstreams]에 {} 항목이 없습니다.",
-                    client.mount()
-                ));
-            }
+            settings::routes(&forwarder::config(&self.dir)?, client.mount())?;
             client.connect(&url)
+        }
+
+        fn toggle_agy(&self) -> Result<(), String> {
+            let url = self.client_url()?;
+            let value = agy_url()?;
+            if agy::connected(value.as_deref(), &url) {
+                return disconnect_agy();
+            }
+            settings::routes(&forwarder::config(&self.dir)?, agy::MOUNT)?;
+            set_agy_url(Some(&agy::connect(value.as_deref(), &url)?))
         }
 
         fn quit(self) {

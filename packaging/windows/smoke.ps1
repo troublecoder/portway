@@ -40,10 +40,11 @@ $console = Invoke-WebRequest "http://127.0.0.1:8790/" -UseBasicParsing
 Check "the console is served" ($console.StatusCode -eq 200)
 Check "the tray app is still running" (-not $tray.HasExited)
 
-# What the menu's two connections leave behind.
+# What the menu's connections leave behind.
 New-Item -ItemType Directory -Force (Split-Path $claude), (Split-Path $codex) | Out-Null
 Set-Content $claude '{"env":{"ANTHROPIC_BASE_URL":"http://127.0.0.1:8787/anthropic"},"model":"x"}'
 Set-Content $codex "model_provider = `"portway`"`nmodel = `"x`"`n[model_providers.portway]`nname = `"portway`"`nbase_url = `"http://127.0.0.1:8787/codex`""
+[Environment]::SetEnvironmentVariable("CLOUD_CODE_URL", "http://127.0.0.1:8787/agy", "User")
 
 # An update keeps the file and the choice not to start at sign-in.
 Remove-ItemProperty "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run" Portway
@@ -58,4 +59,5 @@ foreach ($attempt in 1..30) { if (Test-Path "$app\portway-tray.exe") { Start-Sle
 Check "the program is gone" (-not (Test-Path "$app\portway-tray.exe"))
 Check "Claude Code is disconnected" ((Get-Content $claude -Raw) -notmatch "8787" -and (Get-Content $claude -Raw) -match "model")
 Check "Codex is disconnected" ((Get-Content $codex -Raw) -notmatch "portway" -and (Get-Content $codex -Raw) -match "model")
+Check "Antigravity CLI is disconnected" ($null -eq [Environment]::GetEnvironmentVariable("CLOUD_CODE_URL", "User"))
 Check "the configuration and history stay" ((Test-Path "$data\portway.toml") -and (Test-Path "$data\db.sqlite3"))
