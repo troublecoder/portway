@@ -10,13 +10,22 @@ pub use portway_core::{
 /// the console's `/status` payload both read this rather than
 /// `CARGO_PKG_VERSION`, which never moves between commits.
 pub const VERSION: &str = env!("PORTWAY_VERSION");
+
+#[cfg(all(windows, any(feature = "tui", feature = "web")))]
+compile_error!("the tui and web features are not supported on Windows");
+
 pub mod aliases;
 #[cfg(any(feature = "tui", feature = "web"))]
 pub mod board;
 pub mod cli;
 pub mod config;
 pub mod control;
+#[cfg(unix)]
 pub mod daemon;
+#[cfg(windows)]
+#[path = "daemon_windows.rs"]
+pub mod daemon;
+#[cfg(unix)]
 pub mod live;
 pub mod logfmt;
 mod private_file;

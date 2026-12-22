@@ -1,4 +1,6 @@
 //! Exercise the real onboarding commands against disposable client homes.
+#![cfg(unix)]
+
 use std::fs;
 use std::io::{Read, Write};
 use std::net::TcpListener;

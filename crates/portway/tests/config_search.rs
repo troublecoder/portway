@@ -4,6 +4,7 @@
 //! `~/.config/portway`), then the built-in default. Each candidate names a
 //! different loopback port; the daemon's `listening on` line betrays which
 //! one was read.
+#![cfg(unix)]
 
 mod common;
 

@@ -1,11 +1,22 @@
 //! Open runtime files without following links or trusting their initial mode.
-use std::fs::{self, File, OpenOptions};
+#[cfg(unix)]
+use std::fs;
+use std::fs::{File, OpenOptions};
 use std::io;
+#[cfg(unix)]
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::Path;
 
+/// Windows keeps these in the user's profile, whose inherited access list
+/// already leaves other users out.
+#[cfg(windows)]
+pub(crate) fn open(path: &Path, options: &mut OpenOptions) -> io::Result<File> {
+    options.truncate(false).open(path)
+}
+
 /// Validate the opened inode before changing its permissions or contents.
 /// O_NONBLOCK lets us reject a FIFO without waiting for its other endpoint.
+#[cfg(unix)]
 pub(crate) fn open(path: &Path, options: &mut OpenOptions) -> io::Result<File> {
     let file = options
         .truncate(false)
@@ -23,6 +34,7 @@ pub(crate) fn open(path: &Path, options: &mut OpenOptions) -> io::Result<File> {
 }
 
 /// A newer process may have replaced the path while we held the old inode.
+#[cfg(unix)]
 pub(crate) fn remove_if_same(file: &File, path: &Path) {
     if let (Ok(held), Ok(now)) = (file.metadata(), fs::symlink_metadata(path))
         && (held.dev(), held.ino()) == (now.dev(), now.ino())
@@ -31,7 +43,7 @@ pub(crate) fn remove_if_same(file: &File, path: &Path) {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
 

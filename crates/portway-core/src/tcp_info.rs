@@ -2,7 +2,13 @@
 //! difference between samples bracketing one exchange belongs to that request.
 
 use crate::telemetry::TcpStats;
-use std::os::fd::RawFd;
+#[cfg(unix)]
+pub(crate) use std::os::fd::RawFd;
+
+/// Windows sockets are not file descriptors, and nothing here can measure
+/// one: the clock keeps its "no socket" value and those timings stay unset.
+#[cfg(not(unix))]
+pub(crate) type RawFd = i32;
 
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Snapshot(TcpStats);

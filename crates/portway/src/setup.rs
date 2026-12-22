@@ -5,6 +5,7 @@ use http_body_util::{BodyExt, Limited};
 use serde_json::{Value, json};
 use std::fs::{self, OpenOptions};
 use std::io::{Read, Write};
+#[cfg(unix)]
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -248,32 +249,41 @@ fn endpoint(raw: &str) -> Result<String, String> {
     Ok(upstream.base)
 }
 
-fn client_dir(variable: &str, fallback: &str) -> Result<PathBuf, String> {
+pub(crate) fn client_dir(variable: &str, fallback: &str) -> Result<PathBuf, String> {
     if let Some(path) = std::env::var_os(variable).filter(|s| !s.is_empty()) {
         return Ok(PathBuf::from(path));
     }
-    std::env::var_os("HOME")
+    let home = crate::store::HOME;
+    std::env::var_os(home)
         .filter(|s| !s.is_empty())
         .map(|home| PathBuf::from(home).join(fallback))
-        .ok_or_else(|| format!("set HOME or {variable} to locate client settings"))
+        .ok_or_else(|| format!("set {home} or {variable} to locate client settings"))
 }
 
 fn codex_path() -> Result<PathBuf, String> {
     Ok(client_dir("CODEX_HOME", ".codex")?.join("portway.config.toml"))
 }
-fn claude_path() -> Result<PathBuf, String> {
+pub(crate) fn claude_path() -> Result<PathBuf, String> {
     Ok(client_dir("CLAUDE_CONFIG_DIR", ".claude")?.join("settings.json"))
 }
 
 const MAX_CONFIG: u64 = 1024 * 1024;
-fn read(path: &Path) -> Result<Option<String>, String> {
-    let file = match OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-        .open(path)
-    {
+pub(crate) fn read(path: &Path) -> Result<Option<String>, String> {
+    let mut options = OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    #[cfg(windows)]
+    if path.is_symlink() {
+        return Err(format!(
+            "{} is not a regular file; edit it manually",
+            path.display()
+        ));
+    }
+    let file = match options.open(path) {
         Ok(file) => file,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        #[cfg(unix)]
         Err(e) if e.raw_os_error() == Some(libc::ELOOP) => {
             return Err(format!(
                 "{} is not a regular file; edit it manually",
@@ -300,7 +310,7 @@ fn read(path: &Path) -> Result<Option<String>, String> {
     }
     Ok(Some(text))
 }
-fn document(text: Option<&str>, path: &Path) -> Result<DocumentMut, String> {
+pub(crate) fn document(text: Option<&str>, path: &Path) -> Result<DocumentMut, String> {
     text.unwrap_or("")
         .parse()
         .map_err(|_| format!("{}: invalid TOML; fix it before setup", path.display()))
@@ -314,7 +324,7 @@ fn table<'a>(parent: &'a mut dyn TableLike, key: &str) -> Result<&'a mut dyn Tab
         .and_then(Item::as_table_like_mut)
         .ok_or_else(|| format!("{key} must be a table"))
 }
-fn codex_settings(old: Option<&str>, path: &Path, url: &str) -> Result<String, String> {
+pub(crate) fn codex_settings(old: Option<&str>, path: &Path, url: &str) -> Result<String, String> {
     let mut doc = document(old, path)?;
     doc["model_provider"] = value("portway");
     let providers = table(doc.as_table_mut(), "model_providers")?;
@@ -538,10 +548,12 @@ fn unique_sibling(path: &Path, suffix: &str) -> PathBuf {
     PathBuf::from(name)
 }
 fn private_file(path: &Path, text: &str) -> Result<(), String> {
-    let mut file = OpenOptions::new()
+    let mut options = OpenOptions::new();
+    #[cfg(unix)]
+    options.mode(0o600);
+    let mut file = options
         .write(true)
         .create_new(true)
-        .mode(0o600)
         .open(path)
         .map_err(|e| format!("{}: {e}", path.display()))?;
     if let Err(e) = file
@@ -567,10 +579,16 @@ fn apply(edit: &Edit) -> Result<(), String> {
         private_file(&backup, old)?;
         println!("Backup: {}", backup.display());
     }
-    let temp = unique_sibling(&edit.path, "tmp");
-    let result = private_file(&temp, &edit.new).and_then(|()| {
-        fs::rename(&temp, &edit.path).map_err(|e| format!("{}: {e}", edit.path.display()))?;
-        if let Ok(dir) = fs::File::open(parent) {
+    replace(&edit.path, &edit.new)
+}
+/// Put `text` at `path` in one step, so a reader never sees half of it.
+pub(crate) fn replace(path: &Path, text: &str) -> Result<(), String> {
+    let temp = unique_sibling(path, "tmp");
+    let result = private_file(&temp, text).and_then(|()| {
+        fs::rename(&temp, path).map_err(|e| format!("{}: {e}", path.display()))?;
+        if let Some(parent) = path.parent()
+            && let Ok(dir) = fs::File::open(parent)
+        {
             let _ = dir.sync_all();
         }
         Ok(())

@@ -216,6 +216,7 @@ fn the_log_formatter_drops_the_info_level() {
     assert!(logfmt::format_record(logfmt::Level::Warning, "careful").contains("WARNING careful"));
 }
 
+#[cfg(unix)]
 #[tokio::test]
 async fn the_drain_watch_records_the_ack_zero_crossing() {
     use std::os::fd::AsRawFd;

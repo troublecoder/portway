@@ -8,6 +8,8 @@ use clap::Parser;
 use portway::cli::{Args, Mode};
 use portway::config::Config;
 use portway::control::{self, PricesCell, RouterCell};
+#[cfg(unix)]
+use portway::live;
 use portway::router::STATS_PATH;
 use portway::telemetry::{Event, Sinks};
 #[cfg(feature = "tui")]
@@ -18,11 +20,45 @@ use portway::tui::view::Header;
 use portway::watch;
 #[cfg(feature = "web")]
 use portway::web;
-use portway::{daemon, live, logfmt, report, server, store, telemetry};
+use portway::{daemon, logfmt, report, server, store, telemetry};
 #[cfg(feature = "tui")]
 type Settings = tui::Settings;
 #[cfg(not(feature = "tui"))]
 type Settings = ();
+
+#[cfg(unix)]
+use tokio::signal::unix as signals;
+
+/// Ctrl-C is the one Unix signal here that a Windows console also has; the
+/// others are never delivered.
+#[cfg(windows)]
+mod signals {
+    pub type Signal = tokio::signal::windows::CtrlC;
+
+    pub struct SignalKind(bool);
+
+    impl SignalKind {
+        pub fn interrupt() -> Self {
+            Self(true)
+        }
+
+        pub fn terminate() -> Self {
+            Self(false)
+        }
+
+        pub fn hangup() -> Self {
+            Self(false)
+        }
+    }
+
+    pub fn signal(kind: SignalKind) -> std::io::Result<Signal> {
+        if kind.0 {
+            tokio::signal::windows::ctrl_c()
+        } else {
+            Err(std::io::ErrorKind::Unsupported.into())
+        }
+    }
+}
 
 /// jemalloc in place of glibc's malloc; the manifest says why.
 #[cfg(target_os = "linux")]
@@ -54,6 +90,12 @@ fn purge_in_background() {
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut args = Args::parse();
     if let Some(command) = &args.command {
+        if cfg!(windows) {
+            eprintln!(
+                "portway: setup and doctor are not supported on Windows; use the portway-tray menu"
+            );
+            std::process::exit(1);
+        }
         if let Err(message) = portway::setup::run(command) {
             eprintln!("portway: {message}");
             std::process::exit(1);
@@ -252,6 +294,7 @@ async fn run(
     );
     // Available in every CLI build, without starting the web console. A local
     // observer failure must never stop forwarding.
+    #[cfg(unix)]
     let _live = match live::Server::start(
         _dir,
         local_addr,
@@ -331,9 +374,9 @@ async fn run(
         let ready = None;
         // Register signal dispositions before signaling readiness so an
         // immediate `--stop` or `--reload` cannot catch the default handler.
-        let mut term = register_signal(tokio::signal::unix::SignalKind::terminate());
-        let mut interrupt = register_signal(tokio::signal::unix::SignalKind::interrupt());
-        let mut hangup_signal = register_signal(tokio::signal::unix::SignalKind::hangup());
+        let mut term = register_signal(signals::SignalKind::terminate());
+        let mut interrupt = register_signal(signals::SignalKind::interrupt());
+        let mut hangup_signal = register_signal(signals::SignalKind::hangup());
         let reload_task = match daemon {
             Some(daemon) => {
                 let log = daemon.log_path().to_path_buf();
@@ -615,7 +658,7 @@ async fn reload_on_hangup(
     prices: PricesCell,
     aliases: portway::aliases::Shared,
     log: PathBuf,
-    mut stream: tokio::signal::unix::Signal,
+    mut stream: signals::Signal,
 ) {
     while stream.recv().await.is_some() {
         match daemon::reopen_log(&log) {
@@ -635,11 +678,11 @@ async fn reload_on_hangup(
     }
 }
 
-fn register_signal(kind: tokio::signal::unix::SignalKind) -> Option<tokio::signal::unix::Signal> {
-    tokio::signal::unix::signal(kind).ok()
+fn register_signal(kind: signals::SignalKind) -> Option<signals::Signal> {
+    signals::signal(kind).ok()
 }
 
-async fn recv_signal(stream: &mut Option<tokio::signal::unix::Signal>) {
+async fn recv_signal(stream: &mut Option<signals::Signal>) {
     match stream {
         Some(stream) => {
             stream.recv().await;
@@ -652,7 +695,7 @@ async fn recv_signal(stream: &mut Option<tokio::signal::unix::Signal>) {
 /// recorder flush before the process goes.
 #[cfg(any(feature = "tui", feature = "web"))]
 async fn terminate() {
-    use tokio::signal::unix::{SignalKind, signal};
+    use crate::signals::{SignalKind, signal};
 
     async fn wait(kind: SignalKind) {
         match signal(kind) {
@@ -683,7 +726,7 @@ async fn terminate_tui() {
 /// SIGHUP, for the processes that have no log to reopen on one.
 #[cfg(any(feature = "tui", feature = "web"))]
 async fn hung_up() {
-    use tokio::signal::unix::{SignalKind, signal};
+    use crate::signals::{SignalKind, signal};
 
     match signal(SignalKind::hangup()) {
         Ok(mut stream) => {
