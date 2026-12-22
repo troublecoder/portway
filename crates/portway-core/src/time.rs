@@ -1,4 +1,34 @@
 //! Timestamp helpers, without process-wide state.
+
+/// The local calendar fields of `t`, or `None` when it has none.
+#[doc(hidden)]
+pub fn local_tm(t: libc::time_t) -> Option<libc::tm> {
+    // SAFETY: `tm` is plain integers (and, on Unix, a pointer) valid at zero.
+    let mut tm: libc::tm = unsafe { std::mem::zeroed() };
+    // SAFETY: both are the reentrant form: they fill the caller-owned `tm`
+    // and touch no shared static.
+    #[cfg(unix)]
+    let filled = unsafe { !libc::localtime_r(&t, &mut tm).is_null() };
+    #[cfg(windows)]
+    let filled = unsafe { libc::localtime_s(&mut tm, &t) == 0 };
+    filled.then_some(tm)
+}
+
+/// `mktime`: normalizes `tm` in place and answers -1 when it names no time.
+#[doc(hidden)]
+pub fn make_time(tm: &mut libc::tm) -> libc::time_t {
+    #[cfg(windows)]
+    unsafe extern "C" {
+        // C's `mktime` is an inline wrapper around this one on Windows.
+        #[link_name = "_mktime64"]
+        fn mktime(tm: *mut libc::tm) -> libc::time_t;
+    }
+    #[cfg(unix)]
+    use libc::mktime;
+    // SAFETY: `tm` is a live, exclusive reference for the whole call.
+    unsafe { mktime(tm) }
+}
+
 pub fn stamp() -> String {
     clock(epoch())
 }
@@ -28,37 +58,24 @@ pub fn clock(ts: f64) -> String {
 /// follows the calendar the stamps are printed in, and a day the clocks moved
 /// in still starts where a reader would say it did.
 pub fn midnight(ts: f64) -> f64 {
-    // SAFETY: `localtime_r` fills the caller-owned `tm`, which `mktime`
-    // normalizes in place; neither touches a shared static.
-    unsafe {
-        let mut tm: libc::tm = std::mem::zeroed();
-        let t = ts as libc::time_t;
-        if libc::localtime_r(&t, &mut tm).is_null() {
-            return ts;
-        }
-        tm.tm_hour = 0;
-        tm.tm_min = 0;
-        tm.tm_sec = 0;
-        tm.tm_isdst = -1;
-        let start = libc::mktime(&mut tm);
-        if start == -1 { ts } else { start as f64 }
-    }
+    let Some(mut tm) = local_tm(ts as libc::time_t) else {
+        return ts;
+    };
+    tm.tm_hour = 0;
+    tm.tm_min = 0;
+    tm.tm_sec = 0;
+    tm.tm_isdst = -1;
+    let start = make_time(&mut tm);
+    if start == -1 { ts } else { start as f64 }
 }
 
 fn format_epoch(epoch: i64, date: bool) -> String {
-    // SAFETY: `localtime_r` fills the caller-owned `tm`; it is the reentrant
-    // form, so no shared static is touched.
-    let tm = unsafe {
-        let mut tm: libc::tm = std::mem::zeroed();
-        let t = epoch as libc::time_t;
-        if libc::localtime_r(&t, &mut tm).is_null() {
-            return if date {
-                "0000-00-00 00:00:00".to_string()
-            } else {
-                "00:00:00".to_string()
-            };
-        }
-        tm
+    let Some(tm) = local_tm(epoch as libc::time_t) else {
+        return if date {
+            "0000-00-00 00:00:00".to_string()
+        } else {
+            "00:00:00".to_string()
+        };
     };
     if date {
         format!(

@@ -5,12 +5,11 @@
 //! Durations are nanoseconds; instants are nanoseconds since `origin`.
 //! `UNSET` distinguishes "never measured" from a genuine zero.
 
-use std::os::fd::RawFd;
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU64, Ordering};
 use std::time::Instant;
 
-use crate::tcp_info::Snapshot;
+use crate::tcp_info::{RawFd, Snapshot};
 use crate::telemetry::TcpStats;
 
 const UNSET: u64 = u64::MAX;

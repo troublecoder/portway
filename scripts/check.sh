@@ -4,7 +4,7 @@ cd "$(dirname "$0")/.."
 cargo fmt --all -- --check
 cargo test --locked --workspace --all-targets --no-default-features
 cargo clippy --locked --workspace --all-targets --no-default-features -- -D warnings
-for features in tui web tui,web; do
+for features in tui web tui,web tray; do
     cargo test --locked --workspace --all-targets --features "$features"
     cargo clippy --locked --workspace --all-targets --features "$features" -- -D warnings
 done

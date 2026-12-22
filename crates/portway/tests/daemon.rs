@@ -5,6 +5,7 @@
 //! `PORTWAY_UPSTREAMS`, so nothing here needs the internet. The
 //! launcher forks, so this test drives three processes: the forwarder, its
 //! parent (which exits right away) and the mock, which lives in this one.
+#![cfg(unix)]
 
 mod common;
 

@@ -15,7 +15,9 @@
 //! every POST must carry a custom header a cross-site form cannot set and a
 //! cross-site script cannot send without a preflight nobody answers.
 
-use std::io::{self, Read};
+use std::io;
+#[cfg(unix)]
+use std::io::Read;
 use std::net::IpAddr;
 use std::path::Path;
 
@@ -34,8 +36,31 @@ pub fn random_hex(bytes: usize) -> io::Result<String> {
     Ok(buffer.iter().map(|byte| format!("{byte:02x}")).collect())
 }
 
+#[cfg(windows)]
+fn fill_random(buffer: &mut [u8]) -> io::Result<()> {
+    use windows_sys::Win32::Security::Cryptography::{
+        BCRYPT_USE_SYSTEM_PREFERRED_RNG, BCryptGenRandom,
+    };
+    let len = u32::try_from(buffer.len()).map_err(io::Error::other)?;
+    // SAFETY: `buffer` is writable for `len` bytes, and the system generator
+    // is asked for by a null algorithm handle.
+    let status = unsafe {
+        BCryptGenRandom(
+            std::ptr::null_mut(),
+            buffer.as_mut_ptr(),
+            len,
+            BCRYPT_USE_SYSTEM_PREFERRED_RNG,
+        )
+    };
+    if status != 0 {
+        return Err(io::Error::other(format!("BCryptGenRandom: {status:#x}")));
+    }
+    Ok(())
+}
+
 /// `getentropy`, which takes at most 256 bytes a call, or `/dev/urandom`
 /// where the call is refused.
+#[cfg(unix)]
 fn fill_random(buffer: &mut [u8]) -> io::Result<()> {
     for chunk in buffer.chunks_mut(256) {
         if unsafe { libc::getentropy(chunk.as_mut_ptr().cast(), chunk.len()) } != 0 {
@@ -137,6 +162,15 @@ impl Auth {
 
     pub fn launch_code(&self) -> &str {
         &self.launch_code
+    }
+
+    /// A new launch code in place of the last one, for a console that opens
+    /// the browser again while it runs.
+    pub fn renew_launch_code(&self) -> io::Result<String> {
+        let code = random_hex(32)?;
+        *self.launch.lock().unwrap_or_else(PoisonError::into_inner) =
+            Some((code.clone(), Instant::now()));
+        Ok(code)
     }
 
     /// Whether `candidate` is the launch code, unused and fresh. A match uses
@@ -395,6 +429,12 @@ mod tests {
         let later = Instant::now() + LAUNCH_TTL + Duration::from_secs(1);
         assert!(!stale.launch_ok_at(&code, later));
         assert!(!stale.launch_ok(&code), "a stale code is dropped");
+
+        let first = stale.renew_launch_code().unwrap();
+        let second = stale.renew_launch_code().unwrap();
+        assert!(!stale.launch_ok(&first), "replaced by the next one");
+        assert!(stale.launch_ok(&second));
+        assert!(!stale.launch_ok(&second), "also used once");
     }
 
     #[test]

@@ -1,8 +1,7 @@
 //! `--web`, against the real binary: the door (host, origin, CSRF, token and
 //! cookie), the live snapshot and stream, the in-flight registry seen from
 //! the outside, stop, and the console a daemon hosts or attaches to.
-
-#![cfg(feature = "web")]
+#![cfg(all(unix, feature = "web"))]
 
 mod common;
 

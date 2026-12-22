@@ -18,7 +18,8 @@
 
 use std::collections::{HashMap, VecDeque};
 use std::io;
-use std::os::fd::{AsRawFd, RawFd};
+#[cfg(unix)]
+use std::os::fd::AsRawFd;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll};
@@ -34,6 +35,7 @@ use tokio_rustls::TlsConnector;
 
 use crate::body::{ClockSlot, TimedBody, TimedIo};
 use crate::clock::PhaseClock;
+use crate::tcp_info::RawFd;
 
 /// 300s keeps the pooled upstream connection through any realistic pause
 /// between agent requests. httpx's 5s default expired it and re-paid
@@ -447,7 +449,10 @@ impl Upstream {
         slot.ack_floor().observe(handshake);
 
         // Capture the fd before the stream moves into TLS and then into hyper.
+        #[cfg(unix)]
         let fd = tcp.as_raw_fd();
+        #[cfg(not(unix))]
+        let fd = -1;
         let stream = match &self.tls {
             None => Stream::Plain(tcp),
             Some(config) => {

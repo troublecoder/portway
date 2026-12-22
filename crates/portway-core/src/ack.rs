@@ -4,7 +4,12 @@
 //! why small bodies used to read 0ms. The kernel's unACKed send-queue counter
 //! draining to zero proves the far end's TCP has them all. That is still the
 //! peer's *kernel*, not its application — the response proves that.
+//!
+//! Windows has no such counter for an ordinary socket. A clock there never
+//! holds one, no watcher runs, and the log falls back to the write time.
+#![cfg_attr(not(unix), allow(dead_code))]
 
+#[cfg(unix)]
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -78,6 +83,7 @@ impl AckFloor {
 ///
 /// Darwin reports them as `SO_NWRITE`; Linux as `SIOCOUTQ`, which `libc`
 /// exports under its kernel alias `TIOCOUTQ` (same 0x5411 request).
+#[cfg(unix)]
 fn unacked(fd: RawFd) -> std::io::Result<i32> {
     let mut value: libc::c_int = 0;
     #[cfg(target_vendor = "apple")]
@@ -116,6 +122,18 @@ pub fn watch_drain(clock: Arc<PhaseClock>) -> impl Future<Output = ()> + Send {
 /// [`watch_drain`] for a connection with a known [`AckFloor`]. Call it where
 /// the flush completes: the head start counts from this call, not from the
 /// returned future's first poll.
+#[cfg(not(unix))]
+pub(crate) fn watch_drain_after(
+    _clock: Arc<PhaseClock>,
+    _floor: Option<Arc<AckFloor>>,
+) -> impl Future<Output = ()> + Send {
+    std::future::ready(())
+}
+
+/// [`watch_drain`] for a connection with a known [`AckFloor`]. Call it where
+/// the flush completes: the head start counts from this call, not from the
+/// returned future's first poll.
+#[cfg(unix)]
 pub(crate) fn watch_drain_after(
     clock: Arc<PhaseClock>,
     floor: Option<Arc<AckFloor>>,
@@ -221,7 +239,9 @@ pub(crate) fn spawn_watch_abortable(
 mod tests {
     use super::*;
     use std::cell::Cell;
+    #[cfg(unix)]
     use std::io::Read;
+    #[cfg(unix)]
     use std::net::{TcpListener, TcpStream};
 
     /// The kernel counter of a path that acknowledges `after` the flush, and
@@ -391,6 +411,7 @@ mod tests {
 
     /// Over real sockets: loopback acknowledges at once, so a floor learned
     /// on a slower path must not hold the stamp back.
+    #[cfg(unix)]
     #[tokio::test]
     async fn an_acknowledged_upload_is_stamped_without_waiting_out_the_head_start() {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -408,6 +429,7 @@ mod tests {
         assert!(floor.seen().unwrap() < Duration::from_secs(5));
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn the_socket_is_captured_before_the_watcher_is_polled() {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -433,6 +455,7 @@ mod tests {
         assert_eq!(server.read(&mut [0]).unwrap(), 0);
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn aborting_spawned_watcher_closes_duped_socket_promptly() {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();

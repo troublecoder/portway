@@ -12,6 +12,7 @@
 
 use std::fs;
 use std::io;
+#[cfg(unix)]
 use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -193,13 +194,19 @@ const INSERT_REQUEST: &str = "INSERT INTO requests (
 
 const INSERT_LOG: &str = "INSERT INTO logs (ts_unix, level, message) VALUES (?, ?, ?)";
 
+/// The variable that names the user's home directory.
+#[cfg(unix)]
+pub(crate) const HOME: &str = "HOME";
+#[cfg(windows)]
+pub(crate) const HOME: &str = "USERPROFILE";
+
 /// `$XDG_CONFIG_HOME/portway`, or `$HOME/.config/portway`
 /// (which is what the documented path resolves to). `--data-dir` wins.
 pub fn data_dir(override_dir: Option<&Path>) -> Result<PathBuf, String> {
     data_dir_from(
         override_dir,
         std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from),
-        std::env::var_os("HOME").map(PathBuf::from),
+        std::env::var_os(HOME).map(PathBuf::from),
     )
 }
 
@@ -221,7 +228,7 @@ fn data_dir_from(
     }
     match home {
         Some(home) => Ok(home.join(".config").join("portway")),
-        None => Err("no HOME set: pass --data-dir".to_string()),
+        None => Err(format!("no {HOME} set: pass --data-dir")),
     }
 }
 
@@ -231,9 +238,11 @@ pub fn ensure_dir(dir: &Path) -> Result<(), String> {
     if dir.is_dir() {
         return Ok(());
     }
-    fs::DirBuilder::new()
+    let mut builder = fs::DirBuilder::new();
+    #[cfg(unix)]
+    builder.mode(0o700);
+    builder
         .recursive(true)
-        .mode(0o700)
         .create(dir)
         .map_err(|err| format!("--data-dir {}: {err}", dir.display()))
 }
@@ -700,6 +709,7 @@ pub(crate) fn simulate_v9(db: &Connection) {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(unix)]
     use std::os::unix::fs::PermissionsExt;
     use std::sync::Arc;
 
@@ -997,6 +1007,7 @@ mod tests {
     /// A `--data-dir` the user made keeps its own mode, so the database has to
     /// narrow itself: when it is new, and when an earlier build left it (and its
     /// sidecars, held open here by a reader across the restart) readable.
+    #[cfg(unix)]
     #[test]
     fn the_database_is_owner_only_in_a_directory_portway_did_not_create() {
         let dir = dir("mode");
@@ -1032,6 +1043,7 @@ mod tests {
         drop(reader);
     }
 
+    #[cfg(unix)]
     #[test]
     fn private_runtime_database_refuses_linked_files_and_sidecars() {
         let dir = dir("linked-db");
@@ -1183,6 +1195,8 @@ mod tests {
         assert!((gap.1.unwrap() - 11.0).abs() < 1e-9, "{gap:?}");
     }
 
+    /// `/xdg` is absolute only here.
+    #[cfg(unix)]
     #[test]
     fn the_data_dir_follows_xdg_then_home() {
         let override_dir = Path::new("/tmp/elsewhere");

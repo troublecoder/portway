@@ -1,5 +1,6 @@
 //! The feature-independent CLI socket against real delayed/streaming TCP, plus
 //! an attached terminal that can leave without cancelling the serving process.
+#![cfg(unix)]
 
 mod common;
 

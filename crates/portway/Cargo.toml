@@ -6,6 +6,7 @@ rust-version.workspace = true
 license.workspace = true
 authors.workspace = true
 repository.workspace = true
+default-run = "portway"
 homepage.workspace = true
 documentation = "https://github.com/rath/portway/blob/main/docs/README.md"
 description = "A compression-first HTTP forwarder for LLM agents: with a cooperating receiver, each turn uploads only what changed"
@@ -16,7 +17,19 @@ categories = ["command-line-utilities", "network-programming", "compression"]
 [features]
 default = []
 tui = ["dep:ratatui", "dep:bytes", "dep:hyper", "dep:rustls"]
-web = ["dep:bytes", "dep:http-body", "dep:hyper", "dep:hyper-util"]
+web = ["dep:bytes", "dep:http-body", "dep:hyper", "dep:hyper-util", "dep:windows-sys"]
+# The Windows tray app, with the console its menu opens. It edits the clients' own JSON settings again and
+# again, so it keeps their key order.
+tray = ["web", "dep:open", "dep:tray-icon", "dep:windows-registry", "serde_json/preserve_order"]
+
+[[bin]]
+name = "portway"
+path = "src/main.rs"
+
+[[bin]]
+name = "portway-tray"
+path = "src/bin/portway-tray.rs"
+required-features = ["tray"]
 
 [dependencies]
 portway-core = { path = "../portway-core", version = "0.9.0" }
@@ -61,3 +74,17 @@ zstd = "0.14.0"
 [target.'cfg(target_os = "linux")'.dependencies]
 tikv-jemallocator = { version = "0.7.0", features = ["unprefixed_malloc_on_supported_platforms"] }
 tikv-jemalloc-sys = "0.7.1"
+
+[target.'cfg(windows)'.dependencies]
+open = { version = "5.4.5", features = ["shellexecute-on-windows"], optional = true }
+tray-icon = { version = "0.28.0", default-features = false, optional = true }
+windows-registry = { version = "0.101.0", optional = true }
+windows-sys = { version = "0.101.0", optional = true, features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_Security_Cryptography",
+    "Win32_System_Console",
+    "Win32_System_Threading",
+    "Win32_UI_HiDpi",
+    "Win32_UI_WindowsAndMessaging",
+] }
